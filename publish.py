@@ -56,7 +56,7 @@ def sync_archive(archive):
         raise ValueError('公开目录为空')
     for row in available:
         date, slot = issue_key(row)
-        if (date, slot) in known:
+        if (date, slot) in known and not known[date, slot].get('preliminary'):
             continue
         edition = get_json(ORIGIN + '/api/issue?' + urlencode({'date':date,'slot':slot}))
         if issue_key(edition) != (date, slot) or not edition['title'] or not edition['sections'] or not edition['refs']:

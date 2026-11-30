@@ -8,7 +8,12 @@ const safeUrl=u=>{try{const v=new URL(u.startsWith('/')?sitePath(u):u,location.o
 const href=(e)=>sitePath('/issue/'+e.date+'/'+e.slot);
 const dayText=(date)=>new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'long',day:'numeric',weekday:'long',timeZone:'Asia/Shanghai'}).format(new Date(date+'T00:00:00+08:00'));
 const fmt=v=>Number.isInteger(v)?String(v):v.toFixed(2);
-const stockNames={'300308':'中际旭创','300502':'新易盛','600519':'贵州茅台','000858':'五粮液','600030':'中信证券','300059':'东方财富','603386':'骏亚科技','002916':'深南电路','600467':'好当家','002086':'东方海洋'};
+const stockNames=Object.create(null);
+async function loadStockNames(codes){
+ await Promise.all([...new Set(codes)].filter(c=>!stockNames[c]).map(async c=>{
+  try{const rows=await get('/api/search?q='+encodeURIComponent(c));const exact=rows.find(row=>row.code===c);if(exact)stockNames[c]=exact.name}catch{}
+ }));
+}
 async function get(url,options){if(reader)return reader.get(url,options);const r=await fetch(url,options);const b=await r.json();if(!r.ok)throw Error(b.error||'暂时无法取得资料');return b}
 function sourceLinks(rows){return !rows?.length?'':'<div class="sources">'+rows.map(([text,url])=>'<a href="'+esc(safeUrl(url))+'" target="_blank" rel="noopener noreferrer">'+esc(text)+'</a>').join('')+'</div>'}
 function setNav(key){document.querySelector('[data-nav="'+key+'"]').setAttribute('aria-current','page')}
@@ -16,19 +21,25 @@ function chart(c){if(!c)return '';const last=c.points.at(-1),max=Math.max(0.01,.
  return '<figure class="chart" style="margin:0" aria-label="'+esc(c.title)+'"><div class="line-head"><b>'+esc(c.title)+'</b><small>'+esc(c.points[0][0])+' — '+esc(last[0])+'</small></div><div class="hero-num"><strong>'+esc(fmt(last[1]))+'</strong><span>'+esc(c.unit)+'</span></div><div class="plot">'+c.points.map(([day,n],i)=>'<div class="col '+(i===c.points.length-1?'last':'')+'" style="height:'+Math.max(1,Math.round(82*n/max))+'%" title="'+esc(day)+' '+esc(n)+'"><span>'+esc(fmt(n))+'</span></div>').join('')+'</div><div class="xaxis">'+c.points.map(([day])=>'<span>'+esc(day)+'</span>').join('')+'</div><figcaption class="chart-note">单位：'+esc(c.unit)+(c.refs?.[0]?' · <a href="'+esc(safeUrl(c.refs.at(-1)[1]))+'" target="_blank" rel="noopener noreferrer">数据来源</a>':'')+'</figcaption></figure>'}
 function stockLink(c){return '<a class="chip" href="'+sitePath('/stocks?code='+encodeURIComponent(c))+'">'+esc(stockNames[c]||'查股')+' '+esc(c)+'</a>'}
 function copyButton(){return '<button type="button" class="action copy"><span class="copyicon" aria-hidden="true"></span>复制全文＋本期链接</button>'}
-function copyText(e){return [e.date+' '+names[e.slot]+'｜'+e.title,'北京时间 '+(e.slot==='am'?'08:00':'20:00')+' 资料截点'+(e.review?'（回溯版）':''),e.lead,...e.sections.map(s=>s.title+'\n'+s.body),'本期链接 '+location.origin+href(e)].join('\n\n')}
+function issueClock(e){
+ const regular=e.slot==='am'?'08:00':'20:00';
+ const time=/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(e.cutoffTime)?e.cutoffTime:regular;
+ return time+' 资料截点'+(e.preliminary?' · 收盘版':e.review?' · 回溯版':'');
+}
+function copyText(e){return [e.date+' '+names[e.slot]+'｜'+e.title,'北京时间 '+issueClock(e),e.lead,...e.sections.map(s=>s.title+'\n'+s.body),'本期链接 '+location.origin+href(e)].join('\n\n')}
 async function copyReport(e){const text=copyText(e);try{await navigator.clipboard.writeText(text);toast('全文和本期链接已复制')}catch{const box=document.getElementById('plain');box.value=text;const d=document.getElementById('copy-dialog');if(typeof d.showModal==='function')d.showModal();else d.setAttribute('open','');box.focus();box.select()}}
 let toastId;function toast(msg){const el=document.getElementById('toast');el.textContent=msg;clearTimeout(toastId);toastId=setTimeout(()=>el.textContent='',2400)}
 document.getElementById('close-dialog').onclick=()=>{const d=document.getElementById('copy-dialog');if(typeof d.close==='function')d.close();else d.removeAttribute('open')};
 function rowList(list){return list.map(e=>'<a class="archive-row" href="'+href(e)+'"><time>'+esc(e.date)+'</time><span class="type">'+names[e.slot]+'</span><strong>'+esc(e.title)+'</strong></a>').join('')}
 async function renderIssue(){
  setNav('issue');const parts=pathname.split('/'),query=parts[1]==='issue'?'?date='+parts[2]+'&slot='+parts[3]:'';
- const [e,list]=await Promise.all([get('/api/issue'+query),get('/api/editions')]);const clock=e.slot==='am'?'08:00':'20:00';
+ const [e,list]=await Promise.all([get('/api/issue'+query),get('/api/editions')]);
  document.title=e.title+'｜每日股市';
+ await loadStockNames(e.sections.flatMap(s=>s.stocks));
  const counterpart=slot=>list.items.find(x=>x.date===e.date&&x.slot===slot)||list.items.find(x=>x.date<e.date&&x.slot===slot);
  const switcher=['am','pm'].map(s=>{if(s===e.slot)return '<span class="on" style="background:var(--ink);color:white" aria-current="true">'+names[s]+'</span>';const x=counterpart(s);return x?'<a href="'+href(x)+'" title="'+esc(x.date)+' '+names[s]+'">'+names[s]+(x.date===e.date?'':' · 上期')+'</a>':'<span aria-disabled="true">'+names[s]+'待刊</span>'}).join('');
  const sidebar=(e.facts.length?'<section class="aside-block"><h2>本期数字</h2>'+e.facts.map(f=>'<div class="metric"><span>'+esc(f.label)+'</span><b>'+esc(f.value)+'</b><small>'+esc(f.note)+'</small></div>').join('')+'</section>':'')+(e.market?.length?'<section class="aside-block"><h2>指数收盘</h2><div class="meta">'+esc(e.marketDate)+'</div>'+e.market.map(([n,v,d])=>'<div class="ticker"><span>'+esc(n)+'</span><strong>'+esc(v)+'</strong><b class="'+(/^[−-]/.test(d)?'down':'up')+'">'+esc(d)+'</b></div>').join('')+'</section>':'')+'<section class="aside-block"><h2>个股查询</h2><form action="'+sitePath('/stocks')+'" class="searchline"><input name="q" aria-label="股票名称或代码" placeholder="股票名称或代码" required maxlength="32"><button class="small-btn">查询</button></form></section>';
- main.innerHTML='<div class="issue-tools"><div class="switch">'+switcher+'</div><time class="date">'+esc(dayText(e.date))+'</time></div><section class="front"'+(!e.chart?' style="display:block"':'')+'><div class="front-copy"><div class="eyeline">'+names[e.slot]+'</div><h1>'+e.title.split(/(?<=[，、。？！])/u).map(t=>t.length<=13?'<span class="title-phrase">'+esc(t)+'</span>':esc(t)).join('')+'</h1><p class="intro">'+esc(e.lead)+'</p><div class="copyline">'+copyButton()+'<span class="meta">'+clock+' 资料截点'+(e.review?' · 回溯版':'')+'</span></div></div>'+chart(e.chart)+'</section><div class="section-grid"><article><div class="line-head"><h2 class="rule-title">'+(e.slot==='am'?'开盘观察':'收盘复盘')+'</h2></div>'+e.sections.map(s=>'<section class="story-item"><h3>'+esc(s.title)+'</h3><p>'+esc(s.body)+'</p>'+(s.stocks.length?'<div class="stockchips">'+s.stocks.map(stockLink).join('')+'</div>':'')+sourceLinks(s.refs)+'</section>').join('')+sourceLinks(e.refs)+'<div class="copyline">'+copyButton()+'</div></article><aside>'+sidebar+'</aside></div>';
+ main.innerHTML='<div class="issue-tools"><div class="switch">'+switcher+'</div><time class="date">'+esc(dayText(e.date))+'</time></div><section class="front"'+(!e.chart?' style="display:block"':'')+'><div class="front-copy"><div class="eyeline">'+names[e.slot]+'</div><h1>'+e.title.split(/(?<=[，、。？！])/u).map(t=>t.length<=13?'<span class="title-phrase">'+esc(t)+'</span>':esc(t)).join('')+'</h1><p class="intro">'+esc(e.lead)+'</p><div class="copyline">'+copyButton()+'<span class="meta">'+esc(issueClock(e))+'</span></div></div>'+chart(e.chart)+'</section><div class="section-grid"><article><div class="line-head"><h2 class="rule-title">'+(e.slot==='am'?'开盘观察':'收盘复盘')+'</h2></div>'+e.sections.map(s=>'<section class="story-item"><h3>'+esc(s.title)+'</h3><p>'+esc(s.body)+'</p>'+(s.stocks.length?'<div class="stockchips">'+s.stocks.map(stockLink).join('')+'</div>':'')+sourceLinks(s.refs)+'</section>').join('')+sourceLinks(e.refs)+'<div class="copyline">'+copyButton()+'</div></article><aside>'+sidebar+'</aside></div>';
  main.querySelectorAll('.copy').forEach(b=>b.onclick=()=>copyReport(e));
 }
 async function renderArchive(){
@@ -47,7 +58,15 @@ async function renderStocks(){
  input.addEventListener('input',()=>{ticket++;clearTimeout(timer);timer=setTimeout(()=>search(input.value.trim()),240)});
  document.getElementById('lookup').onsubmit=ev=>{ev.preventDefault();clearTimeout(timer);const v=input.value.trim();if(/^\d{6}$/.test(v)){location.assign(sitePath('/stocks?code='+v));return}search(v)};
  if(q){input.value=q;await search(q)}
- if(!code&&!q){matches.innerHTML='<div class="quick"><span class="meta">日报提及</span>'+['300308','300502','600519'].map(stockLink).join('')+'</div>';return}
+ if(!code&&!q){
+  try{
+   const issue=await get('/api/issue');
+   const codes=[...new Set(issue.sections.slice(0,3).map(s=>s.stocks[0]).filter(Boolean))];
+   await loadStockNames(codes);
+   if(!input.value && codes.length)matches.innerHTML='<div class="quick"><span class="meta">本期热点代表股</span>'+codes.map(stockLink).join('')+'</div>';
+  }catch{}
+  return;
+ }
  if(!code)return;const st=++stockTicket;target.innerHTML='<p class="empty">正在核对个股资料…</p>';
  let s;try{s=await get('/api/stock?code='+encodeURIComponent(code))}catch(e){target.textContent=e.message;return}if(st!==stockTicket)return;
  document.title=s.name+'｜个股查询 · 每日股市';input.value=s.name;
